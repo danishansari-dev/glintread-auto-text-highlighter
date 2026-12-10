@@ -6,36 +6,32 @@
  */
 
 ::highlight(ath-primary-light) {
-  background-color: rgba(250, 204, 21, 0.34);
-  text-decoration: underline;
-  text-decoration-color: rgba(217, 119, 6, 0.58);
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 2px;
+  background-color: rgba(253, 224, 71, 0.40);
 }
 
 ::highlight(ath-supporting-light) {
-  background-color: rgba(253, 224, 71, 0.21);
+  background-color: rgba(254, 240, 138, 0.24);
 }
 
 ::highlight(ath-primary-dark) {
-  background-color: rgba(245, 158, 11, 0.29);
+  background-color: rgba(245, 158, 11, 0.27);
   color: #f8fafc;
-  text-decoration: underline;
-  text-decoration-color: rgba(217, 119, 6, 0.58);
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 2px;
 }
 
 ::highlight(ath-supporting-dark) {
-  background-color: rgba(217, 119, 6, 0.18);
+  background-color: rgba(217, 119, 6, 0.16);
   color: #f8fafc;
 }
 
 mark.ath-highlight-mark {
-  background-color: rgba(250, 204, 21, 0.3);
+  background-color: rgba(253, 224, 71, 0.40);
   color: inherit;
-  border-radius: 2px;
-  padding: 0 1px;
+  border-radius: 3px;
+  padding: 0.05em 0.14em;
+  margin: 0 -0.03em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   font: inherit;
   line-height: inherit;
+  transition: background-color 180ms ease;
 }

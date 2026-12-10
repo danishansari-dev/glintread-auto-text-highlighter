@@ -407,58 +407,124 @@ function collectBlockTextRuns(
   doc: Document
 ): { text: string; runs: TextRunSpan[]; linkDensity: number } {
   const walker = doc.createTreeWalker(blockEl, 4 /* NodeFilter.SHOW_TEXT */);
-  const rawSegments: Array<{
-    node: Text;
-    startOffset: number;
-    endOffset: number;
-    chunk: string;
-    insideLink: boolean;
-    isSpace: boolean;
-  }> = [];
+  const runs: TextRunSpan[] = [];
+  let text = '';
+  let linkChars = 0;
+  let nonSpaceChars = 0;
 
   let currentNode = walker.nextNode();
   let lastWasSpace = true;
+  let pendingSpace: { node: Text; offset: number; insideLink: boolean } | null = null;
+
+  const appendRun = (
+    node: Text,
+    startOffset: number,
+    endOffset: number,
+    chunk: string,
+    insideLink: boolean
+  ): void => {
+    const textStart = text.length;
+    text += chunk;
+    const textEnd = text.length;
+
+    const prev = runs[runs.length - 1];
+    if (
+      prev &&
+      prev.node === node &&
+      prev.endOffset === startOffset &&
+      prev.insideLink === insideLink
+    ) {
+      prev.endOffset = endOffset;
+      prev.textEnd = textEnd;
+    } else {
+      runs.push({
+        node,
+        startOffset,
+        endOffset,
+        textStart,
+        textEnd,
+        insideLink
+      });
+    }
+  };
 
   while (currentNode) {
     const textNode = currentNode as Text;
     const data = textNode.data;
-    if (data.length > 0) {
+    const len = data.length;
+    if (len > 0) {
       const { skip, insideLink } = isExcludedInlineText(textNode, blockEl);
       if (!skip) {
         let i = 0;
-        while (i < data.length) {
-          const ch = data[i];
-          const isWs = ch === ' ' || ch === '\n' || ch === '\r' || ch === '\t' || ch === '\f';
+        while (i < len) {
+          const code = data.charCodeAt(i);
+          const isWs =
+            code === 32 ||
+            code === 10 ||
+            code === 13 ||
+            code === 9 ||
+            code === 12 ||
+            code === 160 ||
+            (code > 127 && /\s/.test(data[i]));
+
           if (isWs) {
             let j = i + 1;
-            while (j < data.length && /\s/.test(data[j])) {
+            while (j < len) {
+              const c = data.charCodeAt(j);
+              if (
+                !(
+                  c === 32 ||
+                  c === 10 ||
+                  c === 13 ||
+                  c === 9 ||
+                  c === 12 ||
+                  c === 160 ||
+                  (c > 127 && /\s/.test(data[j]))
+                )
+              ) {
+                break;
+              }
               j += 1;
             }
             if (!lastWasSpace) {
-              rawSegments.push({
-                node: textNode,
-                startOffset: i,
-                endOffset: i + 1,
-                chunk: ' ',
-                insideLink,
-                isSpace: true
-              });
+              pendingSpace = { node: textNode, offset: i, insideLink };
               lastWasSpace = true;
             }
             i = j;
           } else {
+            if (pendingSpace) {
+              appendRun(
+                pendingSpace.node,
+                pendingSpace.offset,
+                pendingSpace.offset + 1,
+                ' ',
+                pendingSpace.insideLink
+              );
+              pendingSpace = null;
+            }
+
             let j = i + 1;
-            while (j < data.length && !/\s/.test(data[j])) {
+            while (j < len) {
+              const c = data.charCodeAt(j);
+              if (
+                c === 32 ||
+                c === 10 ||
+                c === 13 ||
+                c === 9 ||
+                c === 12 ||
+                c === 160 ||
+                (c > 127 && /\s/.test(data[j]))
+              ) {
+                break;
+              }
               j += 1;
             }
-            rawSegments.push({
-              node: textNode,
-              startOffset: i,
-              endOffset: j,
-              chunk: data.slice(i, j),
-              insideLink,
-              isSpace: false
-            });
+
+            const chunk = i === 0 && j === len ? data : data.slice(i, j);
+            appendRun(textNode, i, j, chunk, insideLink);
+            const wordLen = j - i;
+            nonSpaceChars += wordLen;
+            if (insideLink) linkChars += wordLen;
             lastWasSpace = false;
             i = j;
           }
@@ -468,47 +534,7 @@ function collectBlockTextRuns(
     currentNode = walker.nextNode();
   }
 
-  // Trim trailing collapsed space if block ended with whitespace.
-  while (rawSegments.length > 0 && rawSegments[rawSegments.length - 1].isSpace) {
-    rawSegments.pop();
-  }
-
-  let text = '';
-  let linkChars = 0;
-  const runs: TextRunSpan[] = [];
-
-  for (const seg of rawSegments) {
-    const textStart = text.length;
-    text += seg.chunk;
-    const textEnd = text.length;
-    if (!seg.isSpace && seg.insideLink) {
-      linkChars += seg.chunk.length;
-    }
-
-    // Merge contiguous spans in the same Text node when no whitespace was collapsed between them.
-    const prev = runs[runs.length - 1];
-    if (
-      prev &&
-      prev.node === seg.node &&
-      prev.endOffset === seg.startOffset &&
-      prev.insideLink === seg.insideLink
-    ) {
-      prev.endOffset = seg.endOffset;
-      prev.textEnd = textEnd;
-    } else {
-      runs.push({
-        node: seg.node,
-        startOffset: seg.startOffset,
-        endOffset: seg.endOffset,
-        textStart,
-        textEnd,
-        insideLink: seg.insideLink
-      });
-    }
-  }
-
-  const nonSpaceLen = Math.max(1, text.replace(/\s+/g, '').length);
-  const linkDensity = Math.min(1, linkChars / nonSpaceLen);
+  const linkDensity = Math.min(1, linkChars / Math.max(1, nonSpaceChars));
 
   return { text, runs, linkDensity };
 }
@@ -769,7 +795,7 @@ export function extractContentBlocks(
     return { blocks: [], processedNodes: 0, domTraversalMs: 0 };
   }
 
-  const maxBlocks = options.maxBlocks ?? 1800;
+  const maxBlocks = options.maxBlocks ?? 1000;
   const surfaceCache = new WeakMap<Element, 'light' | 'dark'>();
   const win = doc.defaultView;
   const viewportHeight = win?.innerHeight ?? 900;

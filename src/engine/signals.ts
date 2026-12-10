@@ -187,7 +187,8 @@ export function buildLexicalModel(
  */
 export function extractSegmentSignals(
   segment: CandidateSegment,
-  model: DocumentLexicalModel
+  model: DocumentLexicalModel,
+  headingTokenCache?: Map<string, Set<string>>
 ): { signals: SignalScores; reasons: string[]; tokens: string[] } {
   const text = segment.text;
   const block = segment.block;
@@ -202,12 +203,17 @@ export function extractSegmentSignals(
   const semanticCentrality = Math.min(1, rawCent * 1.45 * lengthFactor);
 
   // 2. Title & Heading Relevance (Layer-Cake structural alignment)
-  const headingTokens = new Set<string>([
-    ...model.titleTokens,
-    ...tokenizeContent(block.headingContext)
-  ]);
+  let headingTokens = headingTokenCache?.get(block.headingContext);
+  if (!headingTokens) {
+    headingTokens = new Set<string>(model.titleTokens);
+    for (const ht of tokenizeContent(block.headingContext)) {
+      headingTokens.add(ht);
+    }
+    headingTokenCache?.set(block.headingContext, headingTokens);
+  }
   let headingHits = 0;
-  for (const t of new Set(tokens)) {
+  const uniqueTokenSet = new Set(tokens);
+  for (const t of uniqueTokenSet) {
     if (headingTokens.has(t)) headingHits += 1;
   }
   const headingRelevance =
@@ -218,15 +224,14 @@ export function extractSegmentSignals(
   // 3. Keyword Importance & Cross-Section Concept Repetition
   let idfSum = 0;
   let repeatedConceptHits = 0;
-  const uniqueTokens = Array.from(new Set(tokens));
-  for (const t of uniqueTokens) {
+  for (const t of uniqueTokenSet) {
     idfSum += model.idf.get(t) ?? 0.5;
     if ((model.termBlockCoverage.get(t) ?? 0) >= 2) {
       repeatedConceptHits += 1;
     }
   }
-  const meanIdf = uniqueTokens.length > 0 ? idfSum / uniqueTokens.length : 0;
-  const repetitionRatio = uniqueTokens.length > 0 ? repeatedConceptHits / uniqueTokens.length : 0;
+  const meanIdf = uniqueTokenSet.size > 0 ? idfSum / uniqueTokenSet.size : 0;
+  const repetitionRatio = uniqueTokenSet.size > 0 ? repeatedConceptHits / uniqueTokenSet.size : 0;
   const keywordImportance = Math.min(1, (meanIdf / 3.2) * 0.65 + repetitionRatio * 0.45);
 
   // 4. Named Entities, Acronyms & Technical Identifiers (skip first word to avoid capitalization bias)

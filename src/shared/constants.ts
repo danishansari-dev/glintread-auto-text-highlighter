@@ -104,54 +104,54 @@ export const HIGHLIGHT_PALETTES: Record<HighlightColor, ColorPaletteTokens> = {
   amber: {
     label: 'Warm Amber',
     swatchHex: '#f59e0b',
-    lightPrimaryBg: (a) => `rgba(250, 204, 21, ${a.toFixed(2)})`,
-    lightSupportingBg: (a) => `rgba(253, 224, 71, ${(a * 0.62).toFixed(2)})`,
-    darkPrimaryBg: (a) => `rgba(245, 158, 11, ${(a * 0.85).toFixed(2)})`,
-    darkSupportingBg: (a) => `rgba(217, 119, 6, ${(a * 0.52).toFixed(2)})`,
-    underlineColor: 'rgba(217, 119, 6, 0.58)'
+    lightPrimaryBg: (a) => `rgba(253, 224, 71, ${Math.min(0.68, a * 1.05).toFixed(2)})`,
+    lightSupportingBg: (a) => `rgba(254, 240, 138, ${(a * 0.62).toFixed(2)})`,
+    darkPrimaryBg: (a) => `rgba(245, 158, 11, ${(a * 0.72).toFixed(2)})`,
+    darkSupportingBg: (a) => `rgba(217, 119, 6, ${(a * 0.42).toFixed(2)})`,
+    underlineColor: 'rgba(217, 119, 6, 0.35)'
   },
   mint: {
     label: 'Fresh Mint',
     swatchHex: '#10b981',
-    lightPrimaryBg: (a) => `rgba(52, 211, 153, ${(a * 0.88).toFixed(2)})`,
-    lightSupportingBg: (a) => `rgba(110, 231, 183, ${(a * 0.56).toFixed(2)})`,
-    darkPrimaryBg: (a) => `rgba(16, 185, 129, ${(a * 0.78).toFixed(2)})`,
-    darkSupportingBg: (a) => `rgba(5, 150, 105, ${(a * 0.48).toFixed(2)})`,
-    underlineColor: 'rgba(5, 150, 105, 0.55)'
+    lightPrimaryBg: (a) => `rgba(110, 231, 183, ${Math.min(0.66, a * 0.98).toFixed(2)})`,
+    lightSupportingBg: (a) => `rgba(167, 243, 208, ${(a * 0.60).toFixed(2)})`,
+    darkPrimaryBg: (a) => `rgba(16, 185, 129, ${(a * 0.68).toFixed(2)})`,
+    darkSupportingBg: (a) => `rgba(5, 150, 105, ${(a * 0.40).toFixed(2)})`,
+    underlineColor: 'rgba(5, 150, 105, 0.35)'
   },
   sky: {
     label: 'Clear Sky',
     swatchHex: '#0ea5e9',
-    lightPrimaryBg: (a) => `rgba(56, 189, 248, ${(a * 0.86).toFixed(2)})`,
-    lightSupportingBg: (a) => `rgba(125, 211, 252, ${(a * 0.55).toFixed(2)})`,
-    darkPrimaryBg: (a) => `rgba(14, 165, 233, ${(a * 0.78).toFixed(2)})`,
-    darkSupportingBg: (a) => `rgba(2, 132, 199, ${(a * 0.48).toFixed(2)})`,
-    underlineColor: 'rgba(2, 132, 199, 0.55)'
+    lightPrimaryBg: (a) => `rgba(125, 211, 252, ${Math.min(0.66, a * 0.98).toFixed(2)})`,
+    lightSupportingBg: (a) => `rgba(186, 230, 253, ${(a * 0.60).toFixed(2)})`,
+    darkPrimaryBg: (a) => `rgba(14, 165, 233, ${(a * 0.68).toFixed(2)})`,
+    darkSupportingBg: (a) => `rgba(2, 132, 199, ${(a * 0.40).toFixed(2)})`,
+    underlineColor: 'rgba(2, 132, 199, 0.35)'
   },
   rose: {
     label: 'Soft Coral',
     swatchHex: '#f43f5e',
-    lightPrimaryBg: (a) => `rgba(251, 113, 133, ${(a * 0.80).toFixed(2)})`,
-    lightSupportingBg: (a) => `rgba(253, 164, 175, ${(a * 0.52).toFixed(2)})`,
-    darkPrimaryBg: (a) => `rgba(244, 63, 94, ${(a * 0.75).toFixed(2)})`,
-    darkSupportingBg: (a) => `rgba(225, 29, 72, ${(a * 0.45).toFixed(2)})`,
-    underlineColor: 'rgba(225, 29, 72, 0.52)'
+    lightPrimaryBg: (a) => `rgba(253, 164, 175, ${Math.min(0.64, a * 0.95).toFixed(2)})`,
+    lightSupportingBg: (a) => `rgba(254, 205, 211, ${(a * 0.58).toFixed(2)})`,
+    darkPrimaryBg: (a) => `rgba(244, 63, 94, ${(a * 0.65).toFixed(2)})`,
+    darkSupportingBg: (a) => `rgba(225, 29, 72, ${(a * 0.38).toFixed(2)})`,
+    underlineColor: 'rgba(225, 29, 72, 0.35)'
   },
   violet: {
     label: 'Focus Violet',
     swatchHex: '#8b5cf6',
-    lightPrimaryBg: (a) => `rgba(167, 139, 250, ${(a * 0.82).toFixed(2)})`,
-    lightSupportingBg: (a) => `rgba(196, 181, 253, ${(a * 0.52).toFixed(2)})`,
-    darkPrimaryBg: (a) => `rgba(139, 92, 246, ${(a * 0.82).toFixed(2)})`,
-    darkSupportingBg: (a) => `rgba(124, 58, 237, ${(a * 0.50).toFixed(2)})`,
-    underlineColor: 'rgba(124, 58, 237, 0.55)'
+    lightPrimaryBg: (a) => `rgba(196, 181, 253, ${Math.min(0.66, a * 0.98).toFixed(2)})`,
+    lightSupportingBg: (a) => `rgba(221, 214, 254, ${(a * 0.60).toFixed(2)})`,
+    darkPrimaryBg: (a) => `rgba(139, 92, 246, ${(a * 0.68).toFixed(2)})`,
+    darkSupportingBg: (a) => `rgba(124, 58, 237, ${(a * 0.40).toFixed(2)})`,
+    underlineColor: 'rgba(124, 58, 237, 0.35)'
   }
 };
 
 export const INTENSITY_ALPHA: Record<HighlightIntensity, number> = {
-  subtle: 0.28,
-  standard: 0.44,
-  vivid: 0.62
+  subtle: 0.24,
+  standard: 0.38,
+  vivid: 0.56
 };
 
 /**

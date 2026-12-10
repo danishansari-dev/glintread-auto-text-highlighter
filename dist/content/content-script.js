@@ -479,49 +479,81 @@
       4
       /* NodeFilter.SHOW_TEXT */
     );
-    const rawSegments = [];
+    const runs = [];
+    let text = "";
+    let linkChars = 0;
+    let nonSpaceChars = 0;
     let currentNode = walker.nextNode();
     let lastWasSpace = true;
+    let pendingSpace = null;
+    const appendRun = (node, startOffset, endOffset, chunk, insideLink) => {
+      const textStart = text.length;
+      text += chunk;
+      const textEnd = text.length;
+      const prev = runs[runs.length - 1];
+      if (prev && prev.node === node && prev.endOffset === startOffset && prev.insideLink === insideLink) {
+        prev.endOffset = endOffset;
+        prev.textEnd = textEnd;
+      } else {
+        runs.push({
+          node,
+          startOffset,
+          endOffset,
+          textStart,
+          textEnd,
+          insideLink
+        });
+      }
+    };
     while (currentNode) {
       const textNode = currentNode;
       const data = textNode.data;
-      if (data.length > 0) {
+      const len = data.length;
+      if (len > 0) {
         const { skip, insideLink } = isExcludedInlineText(textNode, blockEl);
         if (!skip) {
           let i = 0;
-          while (i < data.length) {
-            const ch = data[i];
-            const isWs = ch === " " || ch === "\n" || ch === "\r" || ch === "	" || ch === "\f";
+          while (i < len) {
+            const code = data.charCodeAt(i);
+            const isWs = code === 32 || code === 10 || code === 13 || code === 9 || code === 12 || code === 160 || code > 127 && /\s/.test(data[i]);
             if (isWs) {
               let j = i + 1;
-              while (j < data.length && /\s/.test(data[j])) {
+              while (j < len) {
+                const c = data.charCodeAt(j);
+                if (!(c === 32 || c === 10 || c === 13 || c === 9 || c === 12 || c === 160 || c > 127 && /\s/.test(data[j]))) {
+                  break;
+                }
                 j += 1;
               }
               if (!lastWasSpace) {
-                rawSegments.push({
-                  node: textNode,
-                  startOffset: i,
-                  endOffset: i + 1,
-                  chunk: " ",
-                  insideLink,
-                  isSpace: true
-                });
+                pendingSpace = { node: textNode, offset: i, insideLink };
                 lastWasSpace = true;
               }
               i = j;
             } else {
+              if (pendingSpace) {
+                appendRun(
+                  pendingSpace.node,
+                  pendingSpace.offset,
+                  pendingSpace.offset + 1,
+                  " ",
+                  pendingSpace.insideLink
+                );
+                pendingSpace = null;
+              }
               let j = i + 1;
-              while (j < data.length && !/\s/.test(data[j])) {
+              while (j < len) {
+                const c = data.charCodeAt(j);
+                if (c === 32 || c === 10 || c === 13 || c === 9 || c === 12 || c === 160 || c > 127 && /\s/.test(data[j])) {
+                  break;
+                }
                 j += 1;
               }
-              rawSegments.push({
-                node: textNode,
-                startOffset: i,
-                endOffset: j,
-                chunk: data.slice(i, j),
-                insideLink,
-                isSpace: false
-              });
+              const chunk = i === 0 && j === len ? data : data.slice(i, j);
+              appendRun(textNode, i, j, chunk, insideLink);
+              const wordLen = j - i;
+              nonSpaceChars += wordLen;
+              if (insideLink) linkChars += wordLen;
               lastWasSpace = false;
               i = j;
             }
@@ -530,36 +562,7 @@
       }
       currentNode = walker.nextNode();
     }
-    while (rawSegments.length > 0 && rawSegments[rawSegments.length - 1].isSpace) {
-      rawSegments.pop();
-    }
-    let text = "";
-    let linkChars = 0;
-    const runs = [];
-    for (const seg of rawSegments) {
-      const textStart = text.length;
-      text += seg.chunk;
-      const textEnd = text.length;
-      if (!seg.isSpace && seg.insideLink) {
-        linkChars += seg.chunk.length;
-      }
-      const prev = runs[runs.length - 1];
-      if (prev && prev.node === seg.node && prev.endOffset === seg.startOffset && prev.insideLink === seg.insideLink) {
-        prev.endOffset = seg.endOffset;
-        prev.textEnd = textEnd;
-      } else {
-        runs.push({
-          node: seg.node,
-          startOffset: seg.startOffset,
-          endOffset: seg.endOffset,
-          textStart,
-          textEnd,
-          insideLink: seg.insideLink
-        });
-      }
-    }
-    const nonSpaceLen = Math.max(1, text.replace(/\s+/g, "").length);
-    const linkDensity = Math.min(1, linkChars / nonSpaceLen);
+    const linkDensity = Math.min(1, linkChars / Math.max(1, nonSpaceChars));
     return { text, runs, linkDensity };
   }
   var NON_LEAF_CHILD_TAGS = /* @__PURE__ */ new Set([
@@ -743,7 +746,7 @@
     if (!options.skipAncestorPrune && root !== doc.body && root !== doc.documentElement && hasPrunedAncestor(root, doc)) {
       return { blocks: [], processedNodes: 0, domTraversalMs: 0 };
     }
-    const maxBlocks = options.maxBlocks ?? 1800;
+    const maxBlocks = options.maxBlocks ?? 1e3;
     const surfaceCache = /* @__PURE__ */ new WeakMap();
     const win = doc.defaultView;
     const viewportHeight = win?.innerHeight ?? 900;
@@ -902,53 +905,53 @@
     amber: {
       label: "Warm Amber",
       swatchHex: "#f59e0b",
-      lightPrimaryBg: (a) => `rgba(250, 204, 21, ${a.toFixed(2)})`,
-      lightSupportingBg: (a) => `rgba(253, 224, 71, ${(a * 0.62).toFixed(2)})`,
-      darkPrimaryBg: (a) => `rgba(245, 158, 11, ${(a * 0.85).toFixed(2)})`,
-      darkSupportingBg: (a) => `rgba(217, 119, 6, ${(a * 0.52).toFixed(2)})`,
-      underlineColor: "rgba(217, 119, 6, 0.58)"
+      lightPrimaryBg: (a) => `rgba(253, 224, 71, ${Math.min(0.68, a * 1.05).toFixed(2)})`,
+      lightSupportingBg: (a) => `rgba(254, 240, 138, ${(a * 0.62).toFixed(2)})`,
+      darkPrimaryBg: (a) => `rgba(245, 158, 11, ${(a * 0.72).toFixed(2)})`,
+      darkSupportingBg: (a) => `rgba(217, 119, 6, ${(a * 0.42).toFixed(2)})`,
+      underlineColor: "rgba(217, 119, 6, 0.35)"
     },
     mint: {
       label: "Fresh Mint",
       swatchHex: "#10b981",
-      lightPrimaryBg: (a) => `rgba(52, 211, 153, ${(a * 0.88).toFixed(2)})`,
-      lightSupportingBg: (a) => `rgba(110, 231, 183, ${(a * 0.56).toFixed(2)})`,
-      darkPrimaryBg: (a) => `rgba(16, 185, 129, ${(a * 0.78).toFixed(2)})`,
-      darkSupportingBg: (a) => `rgba(5, 150, 105, ${(a * 0.48).toFixed(2)})`,
-      underlineColor: "rgba(5, 150, 105, 0.55)"
+      lightPrimaryBg: (a) => `rgba(110, 231, 183, ${Math.min(0.66, a * 0.98).toFixed(2)})`,
+      lightSupportingBg: (a) => `rgba(167, 243, 208, ${(a * 0.6).toFixed(2)})`,
+      darkPrimaryBg: (a) => `rgba(16, 185, 129, ${(a * 0.68).toFixed(2)})`,
+      darkSupportingBg: (a) => `rgba(5, 150, 105, ${(a * 0.4).toFixed(2)})`,
+      underlineColor: "rgba(5, 150, 105, 0.35)"
     },
     sky: {
       label: "Clear Sky",
       swatchHex: "#0ea5e9",
-      lightPrimaryBg: (a) => `rgba(56, 189, 248, ${(a * 0.86).toFixed(2)})`,
-      lightSupportingBg: (a) => `rgba(125, 211, 252, ${(a * 0.55).toFixed(2)})`,
-      darkPrimaryBg: (a) => `rgba(14, 165, 233, ${(a * 0.78).toFixed(2)})`,
-      darkSupportingBg: (a) => `rgba(2, 132, 199, ${(a * 0.48).toFixed(2)})`,
-      underlineColor: "rgba(2, 132, 199, 0.55)"
+      lightPrimaryBg: (a) => `rgba(125, 211, 252, ${Math.min(0.66, a * 0.98).toFixed(2)})`,
+      lightSupportingBg: (a) => `rgba(186, 230, 253, ${(a * 0.6).toFixed(2)})`,
+      darkPrimaryBg: (a) => `rgba(14, 165, 233, ${(a * 0.68).toFixed(2)})`,
+      darkSupportingBg: (a) => `rgba(2, 132, 199, ${(a * 0.4).toFixed(2)})`,
+      underlineColor: "rgba(2, 132, 199, 0.35)"
     },
     rose: {
       label: "Soft Coral",
       swatchHex: "#f43f5e",
-      lightPrimaryBg: (a) => `rgba(251, 113, 133, ${(a * 0.8).toFixed(2)})`,
-      lightSupportingBg: (a) => `rgba(253, 164, 175, ${(a * 0.52).toFixed(2)})`,
-      darkPrimaryBg: (a) => `rgba(244, 63, 94, ${(a * 0.75).toFixed(2)})`,
-      darkSupportingBg: (a) => `rgba(225, 29, 72, ${(a * 0.45).toFixed(2)})`,
-      underlineColor: "rgba(225, 29, 72, 0.52)"
+      lightPrimaryBg: (a) => `rgba(253, 164, 175, ${Math.min(0.64, a * 0.95).toFixed(2)})`,
+      lightSupportingBg: (a) => `rgba(254, 205, 211, ${(a * 0.58).toFixed(2)})`,
+      darkPrimaryBg: (a) => `rgba(244, 63, 94, ${(a * 0.65).toFixed(2)})`,
+      darkSupportingBg: (a) => `rgba(225, 29, 72, ${(a * 0.38).toFixed(2)})`,
+      underlineColor: "rgba(225, 29, 72, 0.35)"
     },
     violet: {
       label: "Focus Violet",
       swatchHex: "#8b5cf6",
-      lightPrimaryBg: (a) => `rgba(167, 139, 250, ${(a * 0.82).toFixed(2)})`,
-      lightSupportingBg: (a) => `rgba(196, 181, 253, ${(a * 0.52).toFixed(2)})`,
-      darkPrimaryBg: (a) => `rgba(139, 92, 246, ${(a * 0.82).toFixed(2)})`,
-      darkSupportingBg: (a) => `rgba(124, 58, 237, ${(a * 0.5).toFixed(2)})`,
-      underlineColor: "rgba(124, 58, 237, 0.55)"
+      lightPrimaryBg: (a) => `rgba(196, 181, 253, ${Math.min(0.66, a * 0.98).toFixed(2)})`,
+      lightSupportingBg: (a) => `rgba(221, 214, 254, ${(a * 0.6).toFixed(2)})`,
+      darkPrimaryBg: (a) => `rgba(139, 92, 246, ${(a * 0.68).toFixed(2)})`,
+      darkSupportingBg: (a) => `rgba(124, 58, 237, ${(a * 0.4).toFixed(2)})`,
+      underlineColor: "rgba(124, 58, 237, 0.35)"
     }
   };
   var INTENSITY_ALPHA = {
-    subtle: 0.28,
-    standard: 0.44,
-    vivid: 0.62
+    subtle: 0.24,
+    standard: 0.38,
+    vivid: 0.56
   };
   function createDefaultSignalMultipliers() {
     return {
@@ -1702,7 +1705,7 @@
       termBlockCoverage: df
     };
   }
-  function extractSegmentSignals(segment, model) {
+  function extractSegmentSignals(segment, model, headingTokenCache) {
     const text = segment.text;
     const block = segment.block;
     const tokens = tokenizeContent(text);
@@ -1712,26 +1715,30 @@
     if (segment.wordCount < 6) lengthFactor = 0.72;
     else if (segment.wordCount > 45) lengthFactor = 0.85;
     const semanticCentrality = Math.min(1, rawCent * 1.45 * lengthFactor);
-    const headingTokens = /* @__PURE__ */ new Set([
-      ...model.titleTokens,
-      ...tokenizeContent(block.headingContext)
-    ]);
+    let headingTokens = headingTokenCache?.get(block.headingContext);
+    if (!headingTokens) {
+      headingTokens = new Set(model.titleTokens);
+      for (const ht of tokenizeContent(block.headingContext)) {
+        headingTokens.add(ht);
+      }
+      headingTokenCache?.set(block.headingContext, headingTokens);
+    }
     let headingHits = 0;
-    for (const t of new Set(tokens)) {
+    const uniqueTokenSet = new Set(tokens);
+    for (const t of uniqueTokenSet) {
       if (headingTokens.has(t)) headingHits += 1;
     }
     const headingRelevance = headingTokens.size > 0 && tokens.length > 0 ? Math.min(1, headingHits / Math.min(4, Math.max(1, headingTokens.size * 0.6))) : 0;
     let idfSum = 0;
     let repeatedConceptHits = 0;
-    const uniqueTokens = Array.from(new Set(tokens));
-    for (const t of uniqueTokens) {
+    for (const t of uniqueTokenSet) {
       idfSum += model.idf.get(t) ?? 0.5;
       if ((model.termBlockCoverage.get(t) ?? 0) >= 2) {
         repeatedConceptHits += 1;
       }
     }
-    const meanIdf = uniqueTokens.length > 0 ? idfSum / uniqueTokens.length : 0;
-    const repetitionRatio = uniqueTokens.length > 0 ? repeatedConceptHits / uniqueTokens.length : 0;
+    const meanIdf = uniqueTokenSet.size > 0 ? idfSum / uniqueTokenSet.size : 0;
+    const repetitionRatio = uniqueTokenSet.size > 0 ? repeatedConceptHits / uniqueTokenSet.size : 0;
     const keywordImportance = Math.min(1, meanIdf / 3.2 * 0.65 + repetitionRatio * 0.45);
     const afterFirstWord = text.replace(/^[A-Za-z0-9"'(]+\s+/, "");
     const multiWordEntities = (afterFirstWord.match(PROPER_MULTI_WORD_RE) ?? []).length;
@@ -1969,29 +1976,40 @@
     const mainContentSegmentCount = segments.filter((s) => s.block.inMainContent).length;
     const hasStrongMainContent = mainContentSegmentCount >= 5;
     const evaluated = [];
+    const headingTokenCache = /* @__PURE__ */ new Map();
     let bestFallbackCandidate = null;
-    for (const seg of segments) {
-      const { signals, reasons, tokens } = extractSegmentSignals(seg, model);
-      const score = computeWeightedScore(signals, tokens, weights, settings, categoryResult);
-      const isPeripheral = !seg.block.inMainContent && !isStructuredCategory && signals.warningsNotices < 0.5 && signals.pricesDiscounts < 0.5;
-      const adjustedScore = isPeripheral ? score * (hasStrongMainContent ? 0.35 : 0.72) : score;
-      const dedupeSet = new Set(tokens);
-      const literals = seg.text.match(/[$€£]?\d[\d.,]*%?/g);
+    let bestFallbackScore = -1;
+    const buildDedupeSet = (segText, segTokens) => {
+      const dedupeSet = new Set(segTokens);
+      const literals = segText.match(/[$€£]?\d[\d.,]*%?/g);
       if (literals) {
         for (const lit of literals) dedupeSet.add(lit);
       }
+      return dedupeSet;
+    };
+    for (const seg of segments) {
+      const { signals, reasons, tokens } = extractSegmentSignals(seg, model, headingTokenCache);
+      const score = computeWeightedScore(signals, tokens, weights, settings, categoryResult);
+      const isPeripheral = !seg.block.inMainContent && !isStructuredCategory && signals.warningsNotices < 0.5 && signals.pricesDiscounts < 0.5;
+      const adjustedScore = isPeripheral ? score * (hasStrongMainContent ? 0.35 : 0.72) : score;
+      const roundedScore = Number(adjustedScore.toFixed(4));
+      const passesThreshold = adjustedScore >= modeCfg.minScore;
+      if (!passesThreshold && roundedScore <= bestFallbackScore) {
+        continue;
+      }
       const candidateObj = {
         segment: seg,
-        score: Number(adjustedScore.toFixed(4)),
+        score: roundedScore,
         signals,
         reasons,
         tokens,
-        tokenSet: dedupeSet
+        tokenSet: buildDedupeSet(seg.text, tokens)
       };
-      if (!bestFallbackCandidate || candidateObj.score > bestFallbackCandidate.score) {
+      if (roundedScore > bestFallbackScore) {
+        bestFallbackScore = roundedScore;
         bestFallbackCandidate = candidateObj;
       }
-      if (adjustedScore >= modeCfg.minScore) {
+      if (passesThreshold) {
         evaluated.push(candidateObj);
       }
     }
@@ -2400,10 +2418,6 @@
     return `
     ::highlight(${REGISTRY_NAMES.primaryLight}) {
       background-color: ${primaryLight};
-      text-decoration: underline;
-      text-decoration-color: ${palette.underlineColor};
-      text-decoration-thickness: 1.5px;
-      text-underline-offset: 2px;
     }
     ::highlight(${REGISTRY_NAMES.supportingLight}) {
       background-color: ${supportingLight};
@@ -2411,10 +2425,6 @@
     ::highlight(${REGISTRY_NAMES.primaryDark}) {
       background-color: ${primaryDark};
       color: #f8fafc;
-      text-decoration: underline;
-      text-decoration-color: ${palette.underlineColor};
-      text-decoration-thickness: 1.5px;
-      text-underline-offset: 2px;
     }
     ::highlight(${REGISTRY_NAMES.supportingDark}) {
       background-color: ${supportingDark};
@@ -2423,14 +2433,21 @@
     mark.ath-highlight-mark[data-tier="primary"] {
       background-color: ${primaryLight};
       color: inherit;
-      border-radius: 2px;
-      text-decoration: underline;
-      text-decoration-color: ${palette.underlineColor};
+      border-radius: 3px;
+      padding: 0.05em 0.14em;
+      margin: 0 -0.03em;
+      -webkit-box-decoration-break: clone;
+      box-decoration-break: clone;
+      transition: background-color 180ms ease;
     }
     mark.ath-highlight-mark[data-tier="supporting"] {
       background-color: ${supportingLight};
       color: inherit;
-      border-radius: 2px;
+      border-radius: 3px;
+      padding: 0.04em 0.1em;
+      -webkit-box-decoration-break: clone;
+      box-decoration-break: clone;
+      transition: background-color 180ms ease;
     }
   `;
   }
@@ -2554,15 +2571,31 @@
             this.wrapRangeWithSafeMarks(r, item);
           }
         }
+        const slimHighlight = {
+          ...item,
+          segment: {
+            ...item.segment,
+            text: "",
+            block: {
+              ...item.segment.block,
+              text: "",
+              runs: []
+            }
+          }
+        };
         const record = {
           id: item.id,
           fingerprint: fp,
-          highlight: item,
+          highlight: slimHighlight,
           range: ranges[0],
           ranges,
           registryName
         };
         this.activeItems.set(item.id, record);
+        if (this.seenFingerprints.size >= 1500) {
+          const oldest = this.seenFingerprints.values().next().value;
+          if (oldest !== void 0) this.seenFingerprints.delete(oldest);
+        }
         this.seenFingerprints.add(fp);
         for (const r of ranges) {
           this.rangeToId.set(r, item.id);
@@ -2691,7 +2724,17 @@
     pruneDisconnected() {
       if (this.activeItems.size === 0) return 0;
       if (supportsCssHighlightApi()) {
-        this.syncNativeRegistry();
+        let anyDisconnected = false;
+        for (const item of this.activeItems.values()) {
+          const hasValid = item.ranges.some((r) => r.startContainer.isConnected && !r.collapsed);
+          if (!hasValid || item.ranges.some((r) => !r.startContainer.isConnected || r.collapsed)) {
+            anyDisconnected = true;
+            break;
+          }
+        }
+        if (anyDisconnected) {
+          this.syncNativeRegistry();
+        }
         return this.activeItems.size;
       }
       const connectedIds = /* @__PURE__ */ new Set();
@@ -3406,10 +3449,14 @@
     feedbackUi;
     processedElements = /* @__PURE__ */ new WeakSet();
     seenFingerprints = /* @__PURE__ */ new Set();
-    lastAnalysis = null;
+    // Retain only lightweight summary metadata so extracted DOM Elements and Text nodes can be GC'd.
+    lastAnalysisSummary = null;
     manualCleared = false;
     pendingFullAnalysis = false;
     activeAnalysisPromise = null;
+    activeEnsurePromise = null;
+    settingsDirty = false;
+    lastEnsureAt = 0;
     cachedLlmSiteUrl = null;
     cachedLlmSiteValue = false;
     llmRefreshTimer = null;
@@ -3512,7 +3559,11 @@
         this.lifecycle.resumeObserver();
         this.feedbackUi.setEnabled(this.settings.showFeedbackControls);
         const analysis = analyzeDocument(document, this.settings);
-        this.lastAnalysis = analysis;
+        this.lastAnalysisSummary = {
+          metadata: analysis.metadata,
+          categoryResult: analysis.categoryResult,
+          blockCount: analysis.blocks.length
+        };
         for (const b of analysis.blocks) {
           this.processedElements.add(b.element);
           this.rememberFingerprint(b.fingerprint);
@@ -3550,7 +3601,7 @@
         this.scheduleLlmRefresh();
         return;
       }
-      if (!this.lastAnalysis || this.lastAnalysis.blocks.length === 0) {
+      if (!this.lastAnalysisSummary || this.lastAnalysisSummary.blockCount === 0) {
         if (!this.pendingFullAnalysis) {
           this.pendingFullAnalysis = true;
           this.scheduler.enqueue(() => {
@@ -3610,8 +3661,8 @@
         }
       }
       if (freshBlocks.length === 0) return;
-      const metadata = this.lastAnalysis?.metadata ?? extractPageMetadata(document);
-      const categoryResult = this.lastAnalysis?.categoryResult ?? {
+      const metadata = this.lastAnalysisSummary?.metadata ?? extractPageMetadata(document);
+      const categoryResult = this.lastAnalysisSummary?.categoryResult ?? {
         primary: "general",
         scores: [{ category: "general", confidence: 1 }],
         matchedSignals: []
@@ -3652,7 +3703,7 @@
       this.llmStreamingRetries = 0;
       this.manualCleared = false;
       this.renderer.clearAll();
-      this.lastAnalysis = null;
+      this.lastAnalysisSummary = null;
       await this.runFullAnalysis();
     }
     /**
@@ -3661,7 +3712,7 @@
      * @param kind - Rating polarity
      */
     async handleHighlightRating(item, kind) {
-      const category = this.lastAnalysis?.categoryResult.primary ?? "general";
+      const category = this.lastAnalysisSummary?.categoryResult.primary ?? "general";
       this.settings = await recordFeedback({
         kind,
         category,
@@ -3685,8 +3736,8 @@
         this.feedbackUi.showToast("Select a full phrase or sentence first.");
         return;
       }
-      const meta = this.lastAnalysis?.metadata ?? extractPageMetadata(document);
-      const category = this.lastAnalysis?.categoryResult.primary ?? "general";
+      const meta = this.lastAnalysisSummary?.metadata ?? extractPageMetadata(document);
+      const category = this.lastAnalysisSummary?.categoryResult.primary ?? "general";
       const blocks = extractContentBlocks(document, { maxBlocks: 300 }).blocks;
       const model = buildLexicalModel(blocks, meta.title, meta.h1);
       const syntheticBlock = blocks[0] ?? {
@@ -3746,7 +3797,7 @@
      */
     buildStatusSnapshot() {
       const state = this.getSiteActivityState();
-      const categoryResult = this.lastAnalysis?.categoryResult ?? {
+      const categoryResult = this.lastAnalysisSummary?.categoryResult ?? {
         primary: "general",
         scores: [{ category: "general", confidence: 1 }],
         matchedSignals: []
@@ -3783,6 +3834,7 @@
       if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
         chrome.storage.onChanged.addListener((changes, areaName) => {
           if (areaName !== "local" || !changes[STORAGE_KEY_SETTINGS]) return;
+          this.settingsDirty = false;
           const nextSettings = sanitizeSettings(changes[STORAGE_KEY_SETTINGS].newValue);
           void this.applyUpdatedSettings(nextSettings);
         });
@@ -3794,6 +3846,7 @@
       });
       window.addEventListener("pageshow", (event) => {
         if (event.persisted) {
+          this.settingsDirty = true;
           void this.ensureHighlighted();
         }
       });
@@ -3811,28 +3864,47 @@
     }
     /**
      * Ensures highlights and settings are synchronized when a tab becomes active/visible,
-     * recovering from background throttling, missed storage events, or DOM re-renders.
+     * coalescing concurrent triggers and avoiding redundant storage reads on rapid tab switches.
      */
     async ensureHighlighted() {
       if (!isSupportedWebUrl(location.href)) return;
-      this.lifecycle.notifyExternalNavigation(location.href);
-      const latestSettings = await loadSettings();
-      const settingsChanged = latestSettings.enabled !== this.settings.enabled || latestSettings.readingMode !== this.settings.readingMode || latestSettings.intensity !== this.settings.intensity || latestSettings.color !== this.settings.color || latestSettings.showFeedbackControls !== this.settings.showFeedbackControls || latestSettings.pausedHosts.length !== this.settings.pausedHosts.length || latestSettings.excludedPatterns.length !== this.settings.excludedPatterns.length || latestSettings.pausedHosts.some((h, i) => h !== this.settings.pausedHosts[i]) || latestSettings.excludedPatterns.some((p, i) => p !== this.settings.excludedPatterns[i]);
-      if (settingsChanged) {
-        await this.applyUpdatedSettings(latestSettings);
+      if (this.activeEnsurePromise) return this.activeEnsurePromise;
+      const now = Date.now();
+      if (!this.settingsDirty && !this.pendingFullAnalysis && this.lastAnalysisSummary && this.lastAnalysisSummary.blockCount > 0 && now - this.lastEnsureAt < 400) {
         return;
       }
-      const state = this.getSiteActivityState();
-      if (!state.shouldHighlight) {
-        this.notifyBadge(0, state.paused, state.excluded);
-        return;
+      const task = (async () => {
+        this.lastEnsureAt = Date.now();
+        this.lifecycle.notifyExternalNavigation(location.href);
+        if (this.settingsDirty) {
+          this.settingsDirty = false;
+          const latestSettings = await loadSettings();
+          const settingsChanged = latestSettings.enabled !== this.settings.enabled || latestSettings.readingMode !== this.settings.readingMode || latestSettings.intensity !== this.settings.intensity || latestSettings.color !== this.settings.color || latestSettings.showFeedbackControls !== this.settings.showFeedbackControls || latestSettings.pausedHosts.length !== this.settings.pausedHosts.length || latestSettings.excludedPatterns.length !== this.settings.excludedPatterns.length || latestSettings.pausedHosts.some((h, i) => h !== this.settings.pausedHosts[i]) || latestSettings.excludedPatterns.some((p, i) => p !== this.settings.excludedPatterns[i]);
+          if (settingsChanged) {
+            await this.applyUpdatedSettings(latestSettings);
+            return;
+          }
+        }
+        const state = this.getSiteActivityState();
+        if (!state.shouldHighlight) {
+          this.notifyBadge(0, state.paused, state.excluded);
+          return;
+        }
+        const connectedCount = this.renderer.pruneDisconnected();
+        if (this.pendingFullAnalysis || this.lastAnalysisSummary === null || this.lastAnalysisSummary.blockCount === 0 || connectedCount === 0) {
+          await this.runFullAnalysis();
+          return;
+        }
+        this.notifyBadge(connectedCount, state.paused, state.excluded);
+      })();
+      this.activeEnsurePromise = task;
+      try {
+        await task;
+      } finally {
+        if (this.activeEnsurePromise === task) {
+          this.activeEnsurePromise = null;
+        }
       }
-      const connectedCount = this.renderer.pruneDisconnected();
-      if (this.pendingFullAnalysis || this.lastAnalysis === null || this.lastAnalysis.blocks.length === 0 || connectedCount === 0) {
-        await this.runFullAnalysis();
-        return;
-      }
-      this.notifyBadge(connectedCount, state.paused, state.excluded);
     }
     /**
      * Handles incoming popup or background messages safely.

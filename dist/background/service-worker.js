@@ -11,7 +11,9 @@ function isSupportedWebUrl(rawUrl) {
 // src/background/service-worker.ts
 var MENU_ID_MARK_MISSED = "ath-mark-missed-important";
 var inFlightTabSyncs = /* @__PURE__ */ new Map();
+var verifiedTabs = /* @__PURE__ */ new Set();
 async function ensureTabInjectedAndSynced(tabId, knownUrl) {
+  if (verifiedTabs.has(tabId)) return;
   const existing = inFlightTabSyncs.get(tabId);
   if (existing) return existing;
   const task = (async () => {
@@ -25,6 +27,7 @@ async function ensureTabInjectedAndSynced(tabId, knownUrl) {
       if (!url || !isSupportedWebUrl(url)) return;
       try {
         await chrome.tabs.sendMessage(tabId, { type: "ATH_ENSURE_HIGHLIGHTED" });
+        verifiedTabs.add(tabId);
         return;
       } catch {
       }
@@ -37,6 +40,7 @@ async function ensureTabInjectedAndSynced(tabId, knownUrl) {
         target: { tabId },
         files: ["content/content-script.js"]
       });
+      verifiedTabs.add(tabId);
     } catch {
     } finally {
       inFlightTabSyncs.delete(tabId);
@@ -81,9 +85,16 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
   });
 });
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status === "loading") {
+    verifiedTabs.delete(tabId);
+    return;
+  }
   if (changeInfo.status === "complete" && tab.active && tab.url && isSupportedWebUrl(tab.url)) {
     void ensureTabInjectedAndSynced(tabId, tab.url);
   }
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  verifiedTabs.delete(tabId);
 });
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId !== MENU_ID_MARK_MISSED || !tab?.id) return;
@@ -106,6 +117,7 @@ chrome.webNavigation.onHistoryStateUpdated.addListener((details) => {
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (message.type !== "ATH_UPDATE_BADGE" || !sender.tab?.id) return;
   const tabId = sender.tab.id;
+  verifiedTabs.add(tabId);
   if (message.paused || message.excluded) {
     void chrome.action.setBadgeText({ tabId, text: "OFF" });
     void chrome.action.setBadgeBackgroundColor({ tabId, color: "#64748b" });

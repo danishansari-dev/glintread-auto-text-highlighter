@@ -4,7 +4,7 @@
  * zero-mutation highlight rendering, feedback learning, and popup/background messaging.
  */
 
-import { analyzeDocument, type PipelineAnalysisResult } from '../engine/pipeline.ts';
+import { analyzeDocument } from '../engine/pipeline.ts';
 import { HighlightRenderer, type AppliedHighlightItem } from '../engine/highlighter.ts';
 import { isLlmChatSite, isLlmStreaming } from '../engine/llm-chat.ts';
 import { scoreAndSelectHighlights } from '../engine/scorer.ts';
@@ -17,6 +17,7 @@ import type {
   CategoryDetectionResult,
   ContentBlock,
   ExtensionSettings,
+  PageMetadata,
   PageStatusSnapshot,
   PerformanceMetrics,
   RuntimeMessage
@@ -45,10 +46,18 @@ class AthContentRuntime {
   private readonly feedbackUi: FeedbackOverlayController;
   private processedElements = new WeakSet<Element>();
   private seenFingerprints = new Set<string>();
-  private lastAnalysis: PipelineAnalysisResult | null = null;
+  // Retain only lightweight summary metadata so extracted DOM Elements and Text nodes can be GC'd.
+  private lastAnalysisSummary: {
+    metadata: PageMetadata;
+    categoryResult: CategoryDetectionResult;
+    blockCount: number;
+  } | null = null;
   private manualCleared = false;
   private pendingFullAnalysis = false;
   private activeAnalysisPromise: Promise<void> | null = null;
+  private activeEnsurePromise: Promise<void> | null = null;
+  private settingsDirty = false;
+  private lastEnsureAt = 0;
   private cachedLlmSiteUrl: string | null = null;
   private cachedLlmSiteValue = false;
   private llmRefreshTimer: number | null = null;
@@ -170,7 +179,11 @@ class AthContentRuntime {
       this.feedbackUi.setEnabled(this.settings.showFeedbackControls);
 
       const analysis = analyzeDocument(document, this.settings);
-      this.lastAnalysis = analysis;
+      this.lastAnalysisSummary = {
+        metadata: analysis.metadata,
+        categoryResult: analysis.categoryResult,
+        blockCount: analysis.blocks.length
+      };
 
       for (const b of analysis.blocks) {
         this.processedElements.add(b.element);
@@ -217,7 +230,7 @@ class AthContentRuntime {
     }
 
     // If initial scan at document_idle saw an empty SPA shell, run a full analysis once content mounts.
-    if (!this.lastAnalysis || this.lastAnalysis.blocks.length === 0) {
+    if (!this.lastAnalysisSummary || this.lastAnalysisSummary.blockCount === 0) {
       if (!this.pendingFullAnalysis) {
         this.pendingFullAnalysis = true;
         this.scheduler.enqueue(() => {
@@ -287,8 +300,8 @@ class AthContentRuntime {
 
     if (freshBlocks.length === 0) return;
 
-    const metadata = this.lastAnalysis?.metadata ?? extractPageMetadata(document);
-    const categoryResult: CategoryDetectionResult = this.lastAnalysis?.categoryResult ?? {
+    const metadata = this.lastAnalysisSummary?.metadata ?? extractPageMetadata(document);
+    const categoryResult: CategoryDetectionResult = this.lastAnalysisSummary?.categoryResult ?? {
       primary: 'general',
       scores: [{ category: 'general', confidence: 1 }],
       matchedSignals: []
@@ -335,7 +348,7 @@ class AthContentRuntime {
     this.llmStreamingRetries = 0;
     this.manualCleared = false;
     this.renderer.clearAll();
-    this.lastAnalysis = null;
+    this.lastAnalysisSummary = null;
     await this.runFullAnalysis();
   }
 
@@ -348,7 +361,7 @@ class AthContentRuntime {
     item: AppliedHighlightItem,
     kind: 'useful' | 'irrelevant'
   ): Promise<void> {
-    const category = this.lastAnalysis?.categoryResult.primary ?? 'general';
+    const category = this.lastAnalysisSummary?.categoryResult.primary ?? 'general';
     this.settings = await recordFeedback({
       kind,
       category,
@@ -375,8 +388,8 @@ class AthContentRuntime {
       return;
     }
 
-    const meta = this.lastAnalysis?.metadata ?? extractPageMetadata(document);
-    const category = this.lastAnalysis?.categoryResult.primary ?? 'general';
+    const meta = this.lastAnalysisSummary?.metadata ?? extractPageMetadata(document);
+    const category = this.lastAnalysisSummary?.categoryResult.primary ?? 'general';
     const blocks = extractContentBlocks(document, { maxBlocks: 300 }).blocks;
     const model = buildLexicalModel(blocks, meta.title, meta.h1);
 
@@ -442,7 +455,7 @@ class AthContentRuntime {
    */
   private buildStatusSnapshot(): PageStatusSnapshot {
     const state = this.getSiteActivityState();
-    const categoryResult: CategoryDetectionResult = this.lastAnalysis?.categoryResult ?? {
+    const categoryResult: CategoryDetectionResult = this.lastAnalysisSummary?.categoryResult ?? {
       primary: 'general',
       scores: [{ category: 'general', confidence: 1 }],
       matchedSignals: []
@@ -485,6 +498,7 @@ class AthContentRuntime {
     if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
       chrome.storage.onChanged.addListener((changes, areaName) => {
         if (areaName !== 'local' || !changes[STORAGE_KEY_SETTINGS]) return;
+        this.settingsDirty = false;
         const nextSettings = sanitizeSettings(changes[STORAGE_KEY_SETTINGS].newValue);
         void this.applyUpdatedSettings(nextSettings);
       });
@@ -498,6 +512,7 @@ class AthContentRuntime {
 
     window.addEventListener('pageshow', (event) => {
       if (event.persisted) {
+        this.settingsDirty = true;
         void this.ensureHighlighted();
       }
     });
@@ -518,48 +533,75 @@ class AthContentRuntime {
 
   /**
    * Ensures highlights and settings are synchronized when a tab becomes active/visible,
-   * recovering from background throttling, missed storage events, or DOM re-renders.
+   * coalescing concurrent triggers and avoiding redundant storage reads on rapid tab switches.
    */
   private async ensureHighlighted(): Promise<void> {
     if (!isSupportedWebUrl(location.href)) return;
+    if (this.activeEnsurePromise) return this.activeEnsurePromise;
 
-    this.lifecycle.notifyExternalNavigation(location.href);
-
-    const latestSettings = await loadSettings();
-    const settingsChanged =
-      latestSettings.enabled !== this.settings.enabled ||
-      latestSettings.readingMode !== this.settings.readingMode ||
-      latestSettings.intensity !== this.settings.intensity ||
-      latestSettings.color !== this.settings.color ||
-      latestSettings.showFeedbackControls !== this.settings.showFeedbackControls ||
-      latestSettings.pausedHosts.length !== this.settings.pausedHosts.length ||
-      latestSettings.excludedPatterns.length !== this.settings.excludedPatterns.length ||
-      latestSettings.pausedHosts.some((h, i) => h !== this.settings.pausedHosts[i]) ||
-      latestSettings.excludedPatterns.some((p, i) => p !== this.settings.excludedPatterns[i]);
-
-    if (settingsChanged) {
-      await this.applyUpdatedSettings(latestSettings);
-      return;
-    }
-
-    const state = this.getSiteActivityState();
-    if (!state.shouldHighlight) {
-      this.notifyBadge(0, state.paused, state.excluded);
-      return;
-    }
-
-    const connectedCount = this.renderer.pruneDisconnected();
+    const now = Date.now();
     if (
-      this.pendingFullAnalysis ||
-      this.lastAnalysis === null ||
-      this.lastAnalysis.blocks.length === 0 ||
-      connectedCount === 0
+      !this.settingsDirty &&
+      !this.pendingFullAnalysis &&
+      this.lastAnalysisSummary &&
+      this.lastAnalysisSummary.blockCount > 0 &&
+      now - this.lastEnsureAt < 400
     ) {
-      await this.runFullAnalysis();
       return;
     }
 
-    this.notifyBadge(connectedCount, state.paused, state.excluded);
+    const task = (async () => {
+      this.lastEnsureAt = Date.now();
+      this.lifecycle.notifyExternalNavigation(location.href);
+
+      if (this.settingsDirty) {
+        this.settingsDirty = false;
+        const latestSettings = await loadSettings();
+        const settingsChanged =
+          latestSettings.enabled !== this.settings.enabled ||
+          latestSettings.readingMode !== this.settings.readingMode ||
+          latestSettings.intensity !== this.settings.intensity ||
+          latestSettings.color !== this.settings.color ||
+          latestSettings.showFeedbackControls !== this.settings.showFeedbackControls ||
+          latestSettings.pausedHosts.length !== this.settings.pausedHosts.length ||
+          latestSettings.excludedPatterns.length !== this.settings.excludedPatterns.length ||
+          latestSettings.pausedHosts.some((h, i) => h !== this.settings.pausedHosts[i]) ||
+          latestSettings.excludedPatterns.some((p, i) => p !== this.settings.excludedPatterns[i]);
+
+        if (settingsChanged) {
+          await this.applyUpdatedSettings(latestSettings);
+          return;
+        }
+      }
+
+      const state = this.getSiteActivityState();
+      if (!state.shouldHighlight) {
+        this.notifyBadge(0, state.paused, state.excluded);
+        return;
+      }
+
+      const connectedCount = this.renderer.pruneDisconnected();
+      if (
+        this.pendingFullAnalysis ||
+        this.lastAnalysisSummary === null ||
+        this.lastAnalysisSummary.blockCount === 0 ||
+        connectedCount === 0
+      ) {
+        await this.runFullAnalysis();
+        return;
+      }
+
+      this.notifyBadge(connectedCount, state.paused, state.excluded);
+    })();
+
+    this.activeEnsurePromise = task;
+    try {
+      await task;
+    } finally {
+      if (this.activeEnsurePromise === task) {
+        this.activeEnsurePromise = null;
+      }
+    }
   }
 
   /**

@@ -294,9 +294,21 @@ export function scoreAndSelectHighlights(
   const hasStrongMainContent = mainContentSegmentCount >= 5;
 
   const evaluated: EvaluatedCandidate[] = [];
+  const headingTokenCache = new Map<string, Set<string>>();
   let bestFallbackCandidate: EvaluatedCandidate | null = null;
+  let bestFallbackScore = -1;
+
+  const buildDedupeSet = (segText: string, segTokens: string[]): Set<string> => {
+    const dedupeSet = new Set(segTokens);
+    const literals = segText.match(/[$€£]?\d[\d.,]*%?/g);
+    if (literals) {
+      for (const lit of literals) dedupeSet.add(lit);
+    }
+    return dedupeSet;
+  };
+
   for (const seg of segments) {
-    const { signals, reasons, tokens } = extractSegmentSignals(seg, model);
+    const { signals, reasons, tokens } = extractSegmentSignals(seg, model, headingTokenCache);
     const score = computeWeightedScore(signals, tokens, weights, settings, categoryResult);
 
     // Strongly suppress peripheral sidebar/rail text on prose pages when a primary main region exists.
@@ -309,26 +321,28 @@ export function scoreAndSelectHighlights(
       ? score * (hasStrongMainContent ? 0.35 : 0.72)
       : score;
 
-    const dedupeSet = new Set(tokens);
-    const literals = seg.text.match(/[$€£]?\d[\d.,]*%?/g);
-    if (literals) {
-      for (const lit of literals) dedupeSet.add(lit);
+    const roundedScore = Number(adjustedScore.toFixed(4));
+    const passesThreshold = adjustedScore >= modeCfg.minScore;
+
+    if (!passesThreshold && roundedScore <= bestFallbackScore) {
+      continue;
     }
 
     const candidateObj: EvaluatedCandidate = {
       segment: seg,
-      score: Number(adjustedScore.toFixed(4)),
+      score: roundedScore,
       signals,
       reasons,
       tokens,
-      tokenSet: dedupeSet
+      tokenSet: buildDedupeSet(seg.text, tokens)
     };
 
-    if (!bestFallbackCandidate || candidateObj.score > bestFallbackCandidate.score) {
+    if (roundedScore > bestFallbackScore) {
+      bestFallbackScore = roundedScore;
       bestFallbackCandidate = candidateObj;
     }
 
-    if (adjustedScore >= modeCfg.minScore) {
+    if (passesThreshold) {
       evaluated.push(candidateObj);
     }
   }

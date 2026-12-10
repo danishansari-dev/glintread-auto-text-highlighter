@@ -190,10 +190,6 @@ export function buildThemeStylesheet(settings: ExtensionSettings): string {
   return `
     ::highlight(${REGISTRY_NAMES.primaryLight}) {
       background-color: ${primaryLight};
-      text-decoration: underline;
-      text-decoration-color: ${palette.underlineColor};
-      text-decoration-thickness: 1.5px;
-      text-underline-offset: 2px;
     }
     ::highlight(${REGISTRY_NAMES.supportingLight}) {
       background-color: ${supportingLight};
@@ -201,10 +197,6 @@ export function buildThemeStylesheet(settings: ExtensionSettings): string {
     ::highlight(${REGISTRY_NAMES.primaryDark}) {
       background-color: ${primaryDark};
       color: #f8fafc;
-      text-decoration: underline;
-      text-decoration-color: ${palette.underlineColor};
-      text-decoration-thickness: 1.5px;
-      text-underline-offset: 2px;
     }
     ::highlight(${REGISTRY_NAMES.supportingDark}) {
       background-color: ${supportingDark};
@@ -213,14 +205,21 @@ export function buildThemeStylesheet(settings: ExtensionSettings): string {
     mark.ath-highlight-mark[data-tier="primary"] {
       background-color: ${primaryLight};
       color: inherit;
-      border-radius: 2px;
-      text-decoration: underline;
-      text-decoration-color: ${palette.underlineColor};
+      border-radius: 3px;
+      padding: 0.05em 0.14em;
+      margin: 0 -0.03em;
+      -webkit-box-decoration-break: clone;
+      box-decoration-break: clone;
+      transition: background-color 180ms ease;
     }
     mark.ath-highlight-mark[data-tier="supporting"] {
       background-color: ${supportingLight};
       color: inherit;
-      border-radius: 2px;
+      border-radius: 3px;
+      padding: 0.04em 0.1em;
+      -webkit-box-decoration-break: clone;
+      box-decoration-break: clone;
+      transition: background-color 180ms ease;
     }
   `;
 }
@@ -392,16 +391,34 @@ export class HighlightRenderer {
         }
       }
 
+      // Store a slimmed highlight copy so activeItems never pins full ContentBlock/TextRunSpan graphs.
+      const slimHighlight: ScoredHighlight = {
+        ...item,
+        segment: {
+          ...item.segment,
+          text: '',
+          block: {
+            ...item.segment.block,
+            text: '',
+            runs: []
+          }
+        }
+      };
+
       const record: AppliedHighlightItem = {
         id: item.id,
         fingerprint: fp,
-        highlight: item,
+        highlight: slimHighlight,
         range: ranges[0],
         ranges,
         registryName
       };
 
       this.activeItems.set(item.id, record);
+      if (this.seenFingerprints.size >= 1500) {
+        const oldest = this.seenFingerprints.values().next().value;
+        if (oldest !== undefined) this.seenFingerprints.delete(oldest);
+      }
       this.seenFingerprints.add(fp);
       for (const r of ranges) {
         this.rangeToId.set(r, item.id);
@@ -553,7 +570,17 @@ export class HighlightRenderer {
     if (this.activeItems.size === 0) return 0;
 
     if (supportsCssHighlightApi()) {
-      this.syncNativeRegistry();
+      let anyDisconnected = false;
+      for (const item of this.activeItems.values()) {
+        const hasValid = item.ranges.some((r) => r.startContainer.isConnected && !r.collapsed);
+        if (!hasValid || item.ranges.some((r) => !r.startContainer.isConnected || r.collapsed)) {
+          anyDisconnected = true;
+          break;
+        }
+      }
+      if (anyDisconnected) {
+        this.syncNativeRegistry();
+      }
       return this.activeItems.size;
     }
 

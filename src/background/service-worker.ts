@@ -9,6 +9,8 @@ import { isSupportedWebUrl } from '../shared/url-matcher.ts';
 
 const MENU_ID_MARK_MISSED = 'ath-mark-missed-important';
 const inFlightTabSyncs = new Map<number, Promise<void>>();
+// Tracks tabs confirmed to have a live content script so repeated tab switches avoid redundant IPC.
+const verifiedTabs = new Set<number>();
 
 /**
  * Ensures the content script is injected and highlights are synchronized for a tab.
@@ -17,6 +19,8 @@ const inFlightTabSyncs = new Map<number, Promise<void>>();
  * @param knownUrl - Optional pre-fetched tab URL
  */
 async function ensureTabInjectedAndSynced(tabId: number, knownUrl?: string): Promise<void> {
+  if (verifiedTabs.has(tabId)) return;
+
   const existing = inFlightTabSyncs.get(tabId);
   if (existing) return existing;
 
@@ -34,6 +38,7 @@ async function ensureTabInjectedAndSynced(tabId: number, knownUrl?: string): Pro
 
       try {
         await chrome.tabs.sendMessage(tabId, { type: 'ATH_ENSURE_HIGHLIGHTED' } satisfies RuntimeMessage);
+        verifiedTabs.add(tabId);
         return;
       } catch {
         // Content script is not yet injected in this tab (e.g., tab predated install/reload).
@@ -49,6 +54,7 @@ async function ensureTabInjectedAndSynced(tabId: number, knownUrl?: string): Pro
         target: { tabId },
         files: ['content/content-script.js']
       });
+      verifiedTabs.add(tabId);
     } catch {
       // Ignore restricted URLs (e.g., Chrome Web Store) or tabs closed mid-flight.
     } finally {
@@ -112,9 +118,17 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status === 'loading') {
+    verifiedTabs.delete(tabId);
+    return;
+  }
   if (changeInfo.status === 'complete' && tab.active && tab.url && isSupportedWebUrl(tab.url)) {
     void ensureTabInjectedAndSynced(tabId, tab.url);
   }
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  verifiedTabs.delete(tabId);
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
@@ -143,6 +157,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender) => {
   if (message.type !== 'ATH_UPDATE_BADGE' || !sender.tab?.id) return;
 
   const tabId = sender.tab.id;
+  verifiedTabs.add(tabId);
   if (message.paused || message.excluded) {
     void chrome.action.setBadgeText({ tabId, text: 'OFF' });
     void chrome.action.setBadgeBackgroundColor({ tabId, color: '#64748b' });
